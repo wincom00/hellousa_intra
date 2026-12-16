@@ -660,7 +660,9 @@ foreach ($inputRows as $inputIndex => $inputRow) {
 $ratioOptions = array(
     '55' => '5:5',
     '64' => '6:4',
-    '73' => '7:3'
+    '73' => '7:3',
+    '46' => '4:6',
+    '37' => '3:7'
 );
 
 $mealSum = 0.0;

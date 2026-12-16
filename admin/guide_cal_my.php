@@ -695,6 +695,8 @@
                                                 <option value="55" >5:5</option>
 												<option value="64" >6:4</option>
 												<option value="73" >7:3</option>
+												<option value="46" >4:6</option>
+												<option value="37" >3:7</option>
                                               </select>
                                           </td>
                                           <td><input type="text" class="form-control optperson" name="optPerson[]" aria-label="인원" value=""/></td>
@@ -746,6 +748,8 @@
                                                 <option value="55"  <?php if ($datarow[base_set] =="55") { ?> selected <?php } ?>>5:5</option>
 												<option value="64" <?php if ($datarow[base_set] == "64") { ?> selected <?php } ?>>6:4</option>
 												<option value="73" <?php if ($datarow[base_set] == "73") { ?> selected <?php } ?>>7:3</option>
+												<option value="46" <?php if ($datarow['base_set'] == "46") { ?> selected <?php } ?>>4:6</option>
+												<option value="37" <?php if ($datarow['base_set'] == "37") { ?> selected <?php } ?>>3:7</option>
                                               </select>
                                           </td>
                                           <td><input type="text" class="form-control optperson" name="optPerson[]" aria-label="인원" value="<?=$datarow['o_cnt']?>"/></td>
@@ -1763,30 +1767,11 @@
            // var optprofit =  (parseFloat(optdiffamount) * 0.6 ).toFixed(2);
             
 			var optg=row.find('.optset').val();
-			if (optg == '55')
+			var optprofit, optguideprofit;
+			if (/^\d\d$/.test(optg)) // 앞자리=회사, 뒷자리=가이드 (46 → 회사 4 : 가이드 6)
 			{
-				var optprofit = ( parseFloat(optdiffamount) * 0.5).toFixed(2);
-			} 
-			if (optg == '64')
-			{
-				var optprofit = ( parseFloat(optdiffamount) * 0.6).toFixed(2);
-			}
-			if (optg == '73')
-			{
-				var optprofit = ( parseFloat(optdiffamount) * 0.7).toFixed(2);
-			}
-
-			if (optg == '55')
-			{
-				var optguideprofit = ( parseFloat(optdiffamount) * 0.5).toFixed(2);
-			} 
-			if (optg == '64')
-			{
-				var optguideprofit = ( parseFloat(optdiffamount) * 0.4).toFixed(2);
-			}
-			if (optg == '73')
-			{
-				var optguideprofit = ( parseFloat(optdiffamount) * 0.3).toFixed(2);
+				optprofit = ( parseFloat(optdiffamount) * (optg.charAt(0) / 10)).toFixed(2);
+				optguideprofit = ( parseFloat(optdiffamount) * (optg.charAt(1) / 10)).toFixed(2);
 			}
 			
 

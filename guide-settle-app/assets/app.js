@@ -58,22 +58,11 @@
         }
 
         function optionRatioToProfit(diff, ratio) {
-            if (ratio === '55') {
+            // 앞자리=회사, 뒷자리=가이드 (46 → 회사 4 : 가이드 6)
+            if (/^\d\d$/.test(ratio || '')) {
                 return {
-                    company: diff * 0.5,
-                    guide: diff * 0.5
-                };
-            }
-            if (ratio === '64') {
-                return {
-                    company: diff * 0.6,
-                    guide: diff * 0.4
-                };
-            }
-            if (ratio === '73') {
-                return {
-                    company: diff * 0.7,
-                    guide: diff * 0.3
+                    company: diff * (ratio.charAt(0) / 10),
+                    guide: diff * (ratio.charAt(1) / 10)
                 };
             }
 
