@@ -52,7 +52,7 @@ function gsa_layout_foot()
     echo "    <div id=\"sticky-bottom\"></div>\r\n";
     echo "    <script src=\"https://code.jquery.com/jquery-3.7.1.min.js\"></script>\r\n";
     echo "    <script src=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js\"></script>\r\n";
-    echo "    <script src=\"assets/app.js\"></script>\r\n";
+    echo "    <script src=\"assets/app.js?v=20261216\"></script>\r\n";
     echo "</body>\r\n";
     echo "</html>\r\n";
 }
