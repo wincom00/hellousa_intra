@@ -2,7 +2,7 @@
 <?php
     include "include/header.php";
 	//include "include/inc_base.php";
-	if($_COOKIE[MEMLOGIN_ADMIN_HELLO] !="")
+	if($_COOKIE['MEMLOGIN_ADMIN_HELLO'] !="")
 	{
 	} else {
 		
@@ -20,7 +20,7 @@
 			 $qry1 = "delete  from base_opt where opt_code='$pcode'";
 			 $rst1 = $dbConn->query($qry1);
 				
-			  for ($i=0;$i<count($scode);$i++) {
+			  for ($i=0;$i<count((array)$scode);$i++) {
 						if ($i == 0) {
 							$parent = "M";
 						} else {
@@ -95,23 +95,23 @@
 									</tr> 
 									<tr bgcolor=#f9f9f9 height=28>
 										<td width=15% class="titletd">옵션명</td>
-										<td  bgcolor=#FFFFFF>&nbsp;<input type=text name=stname  class="inpubase lg" value="<?= $v_info[opt_name] ?>"> </td>
+										<td  bgcolor=#FFFFFF>&nbsp;<input type=text name=stname  class="inpubase lg" value="<?= $v_info['opt_name'] ?>"> </td>
 										
 									</tr>
 									<tr bgcolor=#f9f9f9 height=28>
 										<td width=15% class="titletd" style="vertical-align: middle;">옵션코드</td>
-										<td  bgcolor=#FFFFFF>&nbsp;<input type=text name=scode  class="inpubase md" value="<?= $v_info[opt_code] ?>"> </td>
+										<td  bgcolor=#FFFFFF>&nbsp;<input type=text name=scode  class="inpubase md" value="<?= $v_info['opt_code'] ?>"> </td>
 										
 									</tr>
 									
 									<tr bgcolor=#f9f9f9 height=28>
 										<td width=15% class="titletd" style="vertical-align: middle;">한줄설명</td>
-										<td  bgcolor=#FFFFFF>&nbsp;<input type=text name=desc1  class="inpubase lg" value="<?= $v_info[opt_1desc] ?>"></td>
+										<td  bgcolor=#FFFFFF>&nbsp;<input type=text name=desc1  class="inpubase lg" value="<?= $v_info['opt_1desc'] ?>"></td>
 										
 									</tr>
 									<tr bgcolor=#f9f9f9 height=28>
 										<td width=15% class="titletd" style="vertical-align: middle;">가격</td>
-										<td  bgcolor=#FFFFFF>&nbsp;$<input type=text name=price  class="inpubase md" value="<?= $v_info[opt_price] ?>"></td>
+										<td  bgcolor=#FFFFFF>&nbsp;$<input type=text name=price  class="inpubase md" value="<?= $v_info['opt_price'] ?>"></td>
 										
 									</tr>
 									

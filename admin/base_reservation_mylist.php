@@ -78,6 +78,7 @@
 					<br />
 					<div class="row">
 						<div class="col-sm-12">
+							<style>.js-revTable td.nw { white-space: nowrap; }</style>
 							<table class="table table-striped table-bordered table-hover table-condensed js-revTable">
 								<thead>
 								   
@@ -146,21 +147,23 @@
 					"sServerMethod": "POST",
 					 "order": [[ 11, "desc" ]],
 					"sAjaxSource": "allmyprocess.php?division=<?=$division?>&pdx=<?=$pdx?>&sub=<?=$sub?>&ty=<?=$ty?>&cname=<?=$cname?>&startDate1=<?=$startDate1?>&crev=<?=$crev?>&cemail=<?=$cemail?>",
+					// 짧은 값(nw)은 줄바꿈 금지, 상품명/예약자는 폭 고정 — 예약자에 긴 메모가 있어도 열 비율 유지
+					"bAutoWidth": false,
 					"aoColumns": [ 
-                        {"sClass": "tcenter"},
-                        {"sClass": "tleft"},
-                        {"sClass": "tleft"},
-                        {"sClass": "tleft"},
-                        {"sClass": "tcenter"},
-						  {"sClass": "tcenter"},
-						 {"sClass": "tright"},
-						 {"sClass": "tright"},
-						 {"sClass": "tcenter"},
-						 {"sClass": "tcenter"},
-						 {"sClass": "tcenter"},
-						 {"sClass": "tcenter"},
-						 {"sClass": "tcenter"},
-						 {"sClass": "tleft"},
+						{"sClass": "tcenter nw"},
+						{"sClass": "tleft nw"},
+						{"sClass": "tleft nw"},
+						{"sClass": "tleft", "sWidth": "24%"},
+						{"sClass": "tcenter", "sWidth": "12%"},
+						{"sClass": "tcenter nw"},
+						{"sClass": "tright nw"},
+						{"sClass": "tright nw"},
+						{"sClass": "tcenter nw"},
+						{"sClass": "tcenter nw"},
+						{"sClass": "tcenter nw"},
+						{"sClass": "tcenter", "sWidth": "7%"},
+						{"sClass": "tcenter nw"},
+						{"sClass": "tleft nw"}
 						]
 		 
 			   });

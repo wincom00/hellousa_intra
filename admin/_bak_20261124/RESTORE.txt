@@ -3,3 +3,5 @@ base_reservation.php 검색 조건 수정 - 되돌리기 안내
 
 cp admin/_bak_20261124/base_reservation.php admin/base_reservation.php
 (또는 git checkout -- admin/base_reservation.php)
+cp admin/_bak_20261124/base_reservation_list.php admin/base_reservation_list.php
+cp admin/_bak_20261124/base_reservation_mylist.php admin/base_reservation_mylist.php
