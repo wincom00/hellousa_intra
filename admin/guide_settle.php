@@ -6,7 +6,19 @@
         session_start();
     }
 
+	// '확인 완료' 요청 위조 방지 토큰 (update_check.php 에서 검사).
+	// inc_base 의 extract() 가 요청값으로 $_SESSION 을 덮을 수 있어 include 전에 상수로 잡아 두고, include 뒤에 다시 넣는다.
+	if (empty($_SESSION['gs_chk_token']) || !is_string($_SESSION['gs_chk_token'])) {
+		$_SESSION['gs_chk_token'] = bin2hex(random_bytes(16));
+	}
+	define('GS_CHK_TOKEN', $_SESSION['gs_chk_token']);
+	
 	include "include/header.php";
+	
+	if (!is_array($_SESSION)) $_SESSION = array();
+	$_SESSION['gs_chk_token'] = GS_CHK_TOKEN; // 요청값으로 바뀐 토큰이 세션에 저장되지 않게
+	// 검색조건에서 '_' 로 시작하는 키(_SESSION 등)는 버린다 — 세션에 저장됐다가 아래 extract() 로 슈퍼글로벌을 덮지 않게
+	foreach (array_keys($_POST) as $gsK) if (strpos((string)$gsK, '_') === 0) unset($_POST[$gsK]);
 
     // -------------------------------------------------------------------------
     // [기능 수정] 검색 조건 유지 로직 (강력한 버전)
@@ -17,7 +29,8 @@
     }
     // 2. 상세 페이지에서 저장 후 돌아온 경우 (POST 값 없음, 세션 있음)
     elseif (empty($_POST) && isset($_SESSION['ses_guide_settle_search'])) {
-        $_POST = $_SESSION['ses_guide_settle_search'];
+        $_POST = is_array($_SESSION['ses_guide_settle_search']) ? $_SESSION['ses_guide_settle_search'] : array();
+        foreach (array_keys($_POST) as $gsK) if (strpos((string)$gsK, '_') === 0) unset($_POST[$gsK]); // 예전에 저장된 값도 거른다
         
         // [핵심] 복구된 $_POST 데이터를 실제 변수($startDate1, $guide_kw 등)로 강제 변환
         // 이렇게 해야 아래쪽의 if($startDate1 == "") 초기화 로직을 건너뛸 수 있습니다.
@@ -26,6 +39,7 @@
 	
     // -------------------------------------------------------------------------
 
+	$_SESSION['gs_chk_token'] = GS_CHK_TOKEN; // 세션 처리를 모두 마친 뒤 진짜 토큰으로 한 번 더
 	if ($_COOKIE['MEMLOGIN_ADMIN_HELLO'] != "") {
 	} else {
         echo "<meta http-equiv='refresh' content='0; url=./login.php'>";
@@ -43,10 +57,19 @@
 		$startDate1 = date("Y-m-d",strtotime("-7days"));
 		$endDate1 = date("Y-m-d",strtotime("+1 month"));
 	}
+		
+		// 체크번호 컬럼 (setup_check_no.php 적용 전이면 체크번호 없이 예전 방식 그대로)
+		// 확인이 실패하면 예전 화면으로 보인다 — 저장은 update_check.php 가 다시 확인하므로 체크번호 없이 저장되지 않는다
+		try {
+			$gsCnQ = $dbConn->query("SHOW COLUMNS FROM tour_guide LIKE 'check_no'");
+		} catch (Exception $e) {
+			$gsCnQ = false;
+		}
+		$gs_has_cno = $gsCnQ && $gsCnQ->num_rows === 1;
 
     function printSingle(){
 
-		global $dbConn,$division,$crev,$pdx,$sub,$startDate1,$endDate1,$guideid,$gs_summary;
+		global $dbConn,$division,$crev,$pdx,$sub,$startDate1,$endDate1,$guideid,$gs_summary,$gs_has_cno;
 		$gs_summary = array();
 		$gs_seen = array();
 
@@ -61,6 +84,7 @@
 		$guide_kw        = trim($_POST['guide_kw'] ?? '');       // 항상 적용 (있으면)
 		$settle_code_kw  = trim($_POST['settle_code_kw'] ?? ''); // 항상 적용 (있으면)
 		$pname_kw        = trim($_POST['pname_kw'] ?? '');       // 항상 적용 (있으면)
+		$check_no_kw     = trim($_POST['check_no_kw'] ?? '');    // 체크번호 (컬럼이 있을 때만)
 		$order_by        = trim($_POST['order_by'] ?? 'stDate_desc');
 
 		// 선택적으로 쓰는 날짜들: 출발일자 범위 우선, 없으면 행사일 범위
@@ -80,7 +104,8 @@
 		// 2) 상태 필터: view_type을 고른 경우에만 적용
 		switch ($view_type) {
 		  case 'unchecked':      // 체크 미완료
-			$conds[] = "(gsm.check_out IS NULL OR gsm.check_out <> 'V')";
+			// '확인 완료' 체크는 tour_guide 에 저장된다 (update_check.php)
+			$conds[] = "(a.check_out IS NULL OR a.check_out <> 'V')";
 			break;
 		  case 'finance_done':   // 회계확인 완료
 			$conds[] = "(gsm.finance_st IS NOT NULL AND gsm.finance_st <> '' AND gsm.finance_date IS NOT NULL)";
@@ -105,6 +130,11 @@
 		  $conds[] = "a.p_name LIKE '%{$kw}%'";
 		}
 
+		if ($gs_has_cno && $check_no_kw !== '') {
+		  $kw = $dbConn->real_escape_string($check_no_kw);
+		  $conds[] = "a.check_no LIKE '%{$kw}%'";
+		}
+		
 		// 4) 공통 제외 조건
 		$conds[] = "a.p_code NOT LIKE 'ADD%'";
 
@@ -120,6 +150,7 @@
 		$query = "
 		  SELECT
 			a.seq_no, a.grand_eCode, a.sub_eCode, a.stDate, a.guide_id,
+			a.check_out AS tg_check_out, a.check_date AS tg_check_date,".($gs_has_cno ? " a.check_no AS tg_check_no," : "")."
 			a.p_code, a.p_name,
 			gsm.settle_code, gsm.finance_date, gsm.report_date, gsm.check_out, gsm.check_date,
 			ml.kor_name,
@@ -179,11 +210,20 @@
 
 			 //상태
 			 $status = getGuideStatus($row1['grand_eCode'],$row1['sub_eCode']);
+			 // '확인 완료' 체크는 tour_guide 에 저장된다(update_check.php). 회계·대표이사 확인 전이면 그 값으로 체크나감 표시
+			 // (예전엔 guide_setmaster 만 읽어서 눌러도 새로고침하면 버튼이 다시 나왔다)
+			 $check_out  = isset($row1['tg_check_out']) ? $row1['tg_check_out'] : '';
+			 $check_date = isset($row1['tg_check_date']) ? substr($row1['tg_check_date'], 0, 10) : '';
+			 if ($check_out == 'V' && $row1['settle_code'] != '' && !in_array(strip_tags($status), array('회계확인', '대표이사확인'))) {
+			 	$status = "<font color=blue>체크나감<br />".$check_date."</font>";
+			 }
 			 // 탭 필터용 상태 키 (체크나감은 뒤에 날짜가 붙으므로 앞부분만)
 			 $st_key = strip_tags($status);
 			 if (strpos($st_key, '체크나감') === 0) $st_key = '체크나감';
 			 $st_badge = gsStBadge($st_key);
 			 if ($st_key === '체크나감') $st_badge .= "<div class='small text-muted'>".trim(substr(strip_tags($status), strlen('체크나감')))."</div>";
+			 // '확인 완료'는 정산등록 이후(미등록 아님)만 — update_check.php 도 같은 기준으로 막는다
+			 $can_chk = $check_out != 'V' && $st_key !== '미등록';
 
 			 // 월별·상태별 요약 (건수는 목록 행 기준, 금액은 정산코드당 1번만)
 			 $ym = substr($row1['stDate'], 0, 7);
@@ -196,11 +236,9 @@
 			 //가이드정보
 			 $korname = getinfo_dbMember($row1['guide_id']);
 
-			 // check_out 및 check_date 값 가져오기
-             $check_out = $guide_code['check_out'];
-             $check_date = $guide_code['check_date'];
 
             echo "<tr data-st='".htmlspecialchars($st_key, ENT_QUOTES)."'>
+                 <td align='center'>".($can_chk ? "<input type='checkbox' class='js-chk' value='".(int)$row1['seq_no']."' data-scode='".htmlspecialchars((string)$row1['settle_code'], ENT_QUOTES)."' data-amt='".($row1['settle_code'] != '' ? (float)$row1['settle_amt'] : 0)."' data-guide='".htmlspecialchars((string)$row1['guide_id'], ENT_QUOTES)."'>" : '')."</td>
                  <td align='center'><a href='guide_cal_m.php?division=6&pdx=2&sub=10&number=$row1[seq_no]&scode=$guide_code[settle_code]'>$guide_code[settle_code]</a></td>
 				 <td align='center'><a href='guide_cal_m.php?division=6&pdx=2&sub=10&number=$row1[seq_no]&scode=$guide_code[settle_code]'>$grandCode</a></td>
 				 <td align='center'><a href='guide_cal_m.php?division=6&pdx=2&sub=10&number=$row1[seq_no]&scode=$guide_code[settle_code]'>$row1[stDate]</a></td>
@@ -211,10 +249,11 @@
 				 <td align='center'><a href='guide_cal_m.php?division=6&pdx=2&sub=10&number=$row1[seq_no]&scode=$guide_code[settle_code]'>$guide_code[report_date]</a></td>
 				 <td align='center'><a href='guide_cal_m.php?division=6&pdx=2&sub=10&number=$row1[seq_no]&scode=$guide_code[settle_code]'>$guide_code[finance_date]</a></td>
 				 <td align='center' class='check-date-cell'>";
-                 if ($check_out != 'V') {
+                 if ($can_chk) {
 				 echo "<button type='button' class='btn btn-info btn-sm check-button' data-seq-no='$row1[seq_no]'>확인 완료</button>";
-                 } else { 
+                 } elseif ($check_out == 'V') {
                     echo $check_date;
+                    if (!empty($row1['tg_check_no'])) echo "<br/><small>체크 ".htmlspecialchars($row1['tg_check_no'])."</small>";
                  } 
 				 echo "
                  </td>
@@ -329,6 +368,13 @@
 									<input type="text" class="form-control input-sm" name="pname_kw"
 										   value="<?=htmlspecialchars($_POST['pname_kw']??'')?>" placeholder="상품명 키워드">
 								  </div>
+								  <?php if ($gs_has_cno) { ?>
+								  <div class="col-sm-3">
+								  	<label class="control-label" style="font-weight:600;">체크번호</label>
+								  	<input type="text" class="form-control input-sm" name="check_no_kw"
+								  		   value="<?=htmlspecialchars($_POST['check_no_kw']??'', ENT_QUOTES)?>" placeholder="같은 체크로 나간 행사 찾기">
+								  </div>
+								  <?php } ?>
 								  <div class="col-sm-3" style="padding-top:22px;">
 									<button type='submit' class="btn btn-primary btn-sm btn1">검색</button>
 								  </div>
@@ -396,9 +442,15 @@
 								<li><a href="#" data-st="<?=$st?>"><?=($st === '' ? '전체' : $st)?> <span class="badge"<?=($st === '' ? '' : " style='background:".gsStColor($st)."'")?>>0</span></a></li>
 								<?php } ?>
 							</ul>
+							<div style="margin-bottom:6px;">
+								<button type="button" class="btn btn-info btn-sm" id="btnBulkCheck" disabled>선택 확인 완료 (<span class="js-chk-cnt">0</span>건)</button>
+								<b class="js-chk-amt" style="margin:0 8px;"></b>
+								<span class="text-muted small">탭(그룹)을 고른 뒤 표 맨 왼쪽 위 체크박스를 누르면 그 탭의 미확인 행이 모두 선택됩니다.</span>
+							</div>
 							<table id='ctable' class="table table-striped table-bordered table-hover table-condensed js-productTable">
 								<thead>
 									<tr>
+									    <th class="text-center"><input type="checkbox" id="chkAll" title="지금 보이는 탭(그룹)의 미확인 행 전체 선택"></th>
 									    <th>가이드정산코드</th>
 										<th>행사코드</th>
 										<th>행사일</th>
@@ -447,7 +499,8 @@
 				pageLength: 100,
 				searching: true, // 탭 필터(ext.search)용. 전역 기본값이 false라 켜되 검색창(f)은 dom에서 뺀다
 				dom: "<'row'<'col-sm-12'tr>><'row'<'col-sm-5'i><'col-sm-7'p>>",
-				"order": [[ 2, "asc" ]]
+				columnDefs: [{ orderable: false, targets: 0 }], // 체크박스 열
+				"order": [[ 3, "asc" ]]
 			});
 			var api = oTable.api();
 
@@ -470,39 +523,103 @@
 				curSt = $(this).attr('data-st');
 				try { localStorage.setItem('guide_settle_tab', curSt); } catch (err) {}
 				$(this).parent().addClass('active').siblings().removeClass('active');
+				clearChecks(); // 다른 탭에서 고른 행이 숨은 채 처리되지 않게
 				api.page('first').draw(false);
 			});
 
-            // '확인 완료' 버튼 클릭 이벤트 처리
-            $('#ctable').on('click', '.check-button', function() {
-                var $button = $(this);
-                var seqNo = $button.data('seq-no'); // data-seq-no 속성에서 seq_no 가져오기
-                var $cell = $button.closest('td'); // 버튼이 속한 셀
+			// ---- '확인 완료' (체크나감): 행별 버튼 + 체크박스 일괄, 한 체크로 나간 행사들에 같은 체크번호 ----
+			function chkBoxes() { return $(api.rows().nodes()).find('.js-chk'); } // 모든 페이지의 행
+			function money(a) { return (a < 0 ? '-$' : '$') + Math.abs(a).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+			// 선택 행의 정산금액 합계 (금액은 정산코드당 1번 — 요약표와 같은 기준) 와 가이드 수
+			function selInfo($boxes) {
+				var seen = {}, guides = {}, amt = 0, ng = 0;
+				$boxes.each(function () {
+					var sc = $(this).attr('data-scode'), g = $(this).attr('data-guide');
+					if (sc && !seen[sc]) { seen[sc] = 1; amt += parseFloat($(this).attr('data-amt')) || 0; }
+					if (!guides[g]) { guides[g] = 1; ng++; }
+				});
+				return { amt: amt, guides: ng };
+			}
+			function refreshBulk() {
+				var $sel = chkBoxes().filter(':checked'), n = $sel.length;
+				$('#btnBulkCheck').prop('disabled', n === 0).find('.js-chk-cnt').text(n);
+				$('.js-chk-amt').text(n ? '정산금액 합계 ' + money(selInfo($sel).amt) : '');
+			}
+			function clearChecks() {
+				chkBoxes().prop('checked', false);
+				$('#chkAll').prop('checked', false);
+				refreshBulk();
+			}
+			// 체크번호 입력 (취소하면 null). 체크번호 컬럼이 없으면 예전처럼 확인만 받는다.
+			var HAS_CNO = <?=$gs_has_cno ? 'true' : 'false'?>;
+			function askCheckNo($boxes) {
+				var info = selInfo($boxes);
+				var head = $boxes.length + '건 / 정산금액 합계 ' + money(info.amt)
+					+ (info.guides > 1 ? '\n※ 가이드가 ' + info.guides + '명입니다. 한 체크로 나간 행사가 맞는지 확인하세요.' : '');
+				if (!HAS_CNO) return confirm(head + '\n확인 완료 처리합니다.') ? '' : null;
+				var no = prompt(head + '\n같은 체크로 나간 행사입니다. 체크번호를 입력하세요.');
+				if (no === null) return null;
+				no = $.trim(no);
+				if (!/^[0-9A-Za-z#\- ]{1,30}$/.test(no)) { alert('체크번호를 입력하세요. (숫자·영문·-·# 30자 이내)'); return null; }
+				return no;
+			}
+			// 머리 체크박스: 지금 탭(그룹)에 걸러진 행 전체(다른 페이지 포함)를 선택/해제
+			$('#chkAll').off('change.bulk').on('change.bulk', function () {
+				var on = this.checked;
+				chkBoxes().prop('checked', false);
+				if (on) $(api.rows({ search: 'applied' }).nodes()).find('.js-chk').prop('checked', true);
+				refreshBulk();
+			});
+			$('#ctable').off('change.bulk').on('change.bulk', '.js-chk', refreshBulk);
 
-                // AJAX 요청을 보낼 서버 스크립트 파일 경로
-                var updateUrl = 'update_check.php'; // 이 파일은 새로 생성해야 합니다.
+			var GS_TOKEN = <?=json_encode(GS_CHK_TOKEN)?>;
+			function sendCheck(ids, checkNo, onFail) {
+				return $.ajax({
+					url: 'update_check.php',
+					method: 'POST',
+					data: { seq_nos: ids.join(','), check_no: checkNo, gs_token: GS_TOKEN }, // 배열 대신 문자열 (max_input_vars 제한 회피)
+					dataType: 'json'
+				}).done(function (response) {
+					if (response.status === 'success') {
+						var missing = response.requested - response.found, already = response.found - response.updated;
+						if (missing > 0 || already > 0) {
+							alert(response.updated + '건 처리했습니다.'
+								+ (already > 0 ? '\n' + already + '건은 이미 확인된 상태였습니다.' : '')
+								+ (missing > 0 ? '\n' + missing + '건은 찾을 수 없습니다(삭제된 행).' : ''));
+						}
+						// 상태 탭·요약·확인일을 DB 값으로 다시 보여 준다 (검색조건은 세션, 탭은 localStorage 로 유지)
+						location.href = location.pathname + location.search;
+					} else {
+						alert('업데이트 실패: ' + response.message);
+						if (onFail) onFail();
+					}
+				}).fail(function (xhr, status, error) {
+					alert('AJAX 오류 발생: ' + status + ' - ' + error);
+					console.error(xhr.responseText);
+					if (onFail) onFail();
+				});
+			}
 
-                $.ajax({
-                    url: updateUrl,
-                    method: 'POST',
-                    data: { seq_no: seqNo }, // 서버로 seq_no 전달
-                    dataType: 'json', // 서버 응답을 JSON으로 예상
-                    success: function(response) {
-                        if (response.status === 'success') {
-                            // 성공 시 버튼을 제거하고 받은 날짜를 표시
-                            $button.remove();
-                            $cell.text(response.check_date); // 서버에서 반환된 날짜 표시
-                        } else {
-                            alert('업데이트 실패: ' + response.message);
-                        }
-                    },
-                    error: function(xhr, status, error) {
-                        alert('AJAX 오류 발생: ' + status + ' - ' + error);
-                        console.error(xhr.responseText); // 상세 오류 로그
-                    }
-                });
-            });
-			
+			$('#btnBulkCheck').off('click.bulk').on('click.bulk', function () {
+				var $sel = chkBoxes().filter(':checked');
+				var ids = $sel.map(function () { return this.value; }).get();
+				if (!ids.length) return;
+				var no = askCheckNo($sel);
+				if (no === null) return;
+				$(this).prop('disabled', true);
+				sendCheck(ids, no, refreshBulk);
+			});
+
+			// 행별 '확인 완료' 버튼
+			$('#ctable').off('click.chk1').on('click.chk1', '.check-button', function () {
+				var $button = $(this);
+				var no = askCheckNo($button.closest('tr').find('.js-chk'));
+				if (no === null) return;
+				$button.prop('disabled', true);
+				sendCheck([String($button.data('seq-no'))], no, function () { $button.prop('disabled', false); });
+			});
+
+
 			// 빠른 기간 프리셋
 			// 행사일 기간 빠른 선택
 			$('#quickRange button').on('click', function(){

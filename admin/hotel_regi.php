@@ -1,7 +1,7 @@
 <?php
     include "include/header.php";
 	
-	if($_COOKIE[MEMLOGIN_ADMIN_HELLO] !="")
+	if($_COOKIE['MEMLOGIN_ADMIN_HELLO'] !="")
 	{
 	} else {
 		
@@ -35,10 +35,46 @@
 			$qry1 = "select * from product_hotel where 1=1 $gudnm  order by h_name asc";
 			$rst1 = $dbConn->query($qry1);
 
+			// 객실요금(hotel_rate ROOM) 설정 현황 + 앞으로 배정된 숙박일 중 요금 없는 날 (호텔정산 자동계산과 같은 숙박일 규칙)
+			$hr_ready = hotelRateReady();
+			$hr_sum = array(); $hr_gap = array();
+			$hr_today = date('Y-m-d'); // DB 세션 타임존 대신 PHP(New York) 기준 날짜를 SQL·화면에 같이 사용
+			if ($hr_ready) {
+				$rst = $dbConn->query("SELECT h_code, COUNT(*) AS c, MAX(end_date) AS mx FROM hotel_rate WHERE item_code = 'ROOM' GROUP BY h_code");
+				while ($r = $rst->fetch_assoc()) $hr_sum[$r['h_code']] = $r;
+				$rst = $dbConn->query("SELECT a.hotel_code, COUNT(*) AS n, MIN(a.d) AS first_d
+					FROM (SELECT DISTINCT hotel_code,
+					             CASE WHEN day >= 1 THEN DATE_ADD(stDate, INTERVAL day - 1 DAY)
+					                  WHEN stDate_sub IS NOT NULL AND stDate_sub <> '0000-00-00' THEN stDate_sub ELSE stDate END AS d
+					      FROM hotel_assign WHERE hotel_code <> '' AND stDate >= DATE_SUB('$hr_today', INTERVAL 60 DAY)) a
+					WHERE a.d >= '$hr_today'
+					  AND NOT EXISTS (SELECT 1 FROM hotel_rate r WHERE r.h_code = a.hotel_code AND r.item_code = 'ROOM' AND a.d BETWEEN r.start_date AND r.end_date)
+					GROUP BY a.hotel_code");
+				while ($r = $rst->fetch_assoc()) $hr_gap[$r['hotel_code']] = $r;
+			}
+
 			while($row1 = $rst1->fetch_assoc()){
+
+				// 정렬값: 0 예정숙박 요금없음 > 1 미설정 > 2 기간만료 > 3 설정
+				$hc = $row1['h_code'];
+				if (!$hr_ready) {
+					$hr_cell = '-'; $hr_ord = 9;
+				} else {
+					if (!isset($hr_sum[$hc])) {
+						$hr_cell = "<span class='label label-default'>미설정</span>"; $hr_ord = 1;
+					} else if ($hr_sum[$hc]['mx'] < $hr_today) {
+						$hr_cell = "<span class='label label-warning'>기간만료</span> <small>~{$hr_sum[$hc]['mx']}</small>"; $hr_ord = 2;
+					} else {
+						$hr_cell = "<span class='label label-success'>설정</span> <small>{$hr_sum[$hc]['c']}건 ~{$hr_sum[$hc]['mx']}</small>"; $hr_ord = 3;
+					}
+					if (isset($hr_gap[$hc])) {
+						$hr_cell .= "<br><small class='text-danger'>배정된 숙박 {$hr_gap[$hc]['n']}일 요금없음 ({$hr_gap[$hc]['first_d']}~)</small>"; $hr_ord = 0;
+					}
+					$hr_cell = "<a href='hotel_regi_m.php?division=".(int)$division."&pdx=".(int)$pdx."&sub=".(int)$sub."&pcode=".urlencode($hc)."#hotelRate'>$hr_cell</a>";
+				}
 			
-				$cinfo1=codebaseName($row1[p_typem]);
-			    $cinfo2=codebaseName($row1[p_types]);
+				$cinfo1=codebaseName($row1['p_typem']);
+			    $cinfo2=codebaseName($row1['p_types']);
 				echo "<tr bgcolor=#FFFFFF>
 				<td align=left>$cinfo1[comment]:$cinfo2[comment]</td>
 				<td height=25>&nbsp;$row1[h_code]</td>
@@ -46,6 +82,7 @@
 				<td align=center>$row1[h_sname]</td>
 				<td align=center>$row1[h_grade]</td>
 				<td align=center>$row1[hd_price]</td>
+				<td align=center data-order='$hr_ord'>$hr_cell</td>
 				<td align=center><a href=hotel_regi_m.php?division=$division&pdx=$pdx&sub=$sub&pcode=$row1[h_code]>수정</a> | <a href=\"javascript:del($row1[seq_no])\">삭제</a></td>
 				</tr>";
 
@@ -94,17 +131,18 @@
 							<tr>
 							    <th width=10% class="essential">호텔분류</th>
 								<th width=10% class="essential">호텔코드</th>
-								<th width=25% class="essential">호텔명</th>
+								<th width=20% class="essential">호텔명</th>
 								<th width=10% class="essential">호텔닉네임</th>
 								<th width=10% class="essential">호텔등급</td>
 								<th width=10% class="essential">호텔표시용<br />가격</td>
-								<th width=15% class="essential">수정|삭제</td>
+								<th width=12% class="essential">객실요금</th>
+								<th width=10% class="essential">수정|삭제</td>
 
 							    
 							</tr>
 						</thead> 
 							
-						<? printVendor(); ?>
+						<?php printVendor(); ?>
 					  </table>
                      
 				</div><!-- -->

@@ -151,7 +151,7 @@
 
 	/* 종료 행사 정산현황 — 최근 N일 내 종료된 행사(서브코드 단위, hotel_settle.php/guide_settle.php와 동일 단위)
 	   종료일 = stDate + p_day - 1 (getPeriodbyrev와 동일)
-	   호텔: 최신 정산이 DONE일 때 완료 / 차량: car_settlesum 행 존재 = 완료
+	   호텔·차량: 최신 정산이 DONE(정산확인)일 때 완료, AUTO·WAIT 는 정산대기
 	   가이드   : guide_setmaster 확정본 1건(guideMasterPickOrderExpr) 기준 — getGuideStatus와 동일 판정 */
 	function getEndedEvents($days = 30) {
 		global $dbConn;
@@ -171,8 +171,9 @@
 			/* 호텔대상 판정용 — hotel_cal2.php와 같은 hotel_assign 기준 (옛 데이터는 sub_eCode 공란이라 함께 인정) */
 			(select count(*) from hotel_assign ha
 				where ha.grand_eCode=tg.grand_eCode and (ha.sub_eCode=tg.sub_eCode or ifnull(ha.sub_eCode,'')='')) as hotel_assign_cnt,
-			(select count(*) from car_settlesum cs
-				where cs.grand_eCode=tg.grand_eCode and cs.sub_eCode=tg.sub_eCode) as car_cnt,
+			(select ifnull(cs.status,'') from car_settlesum cs
+				where cs.grand_eCode=tg.grand_eCode and cs.sub_eCode=tg.sub_eCode
+				order by cs.seq_no desc limit 1) as car_status,
 			(select concat_ws('|', ifnull(gm.reg_status,''), ifnull(gm.finance_st,''), ifnull(gm.ceo_st,''), gm.settle_code)
 				from guide_setmaster gm
 				where gm.grand_eCode=tg.grand_eCode and gm.sub_eCode=tg.sub_eCode
@@ -456,7 +457,7 @@
 		else                          $g = array('미등록',   'badge-danger',  0);
 
 		$hotelReg    = ($ee['hotel_status'] === 'DONE') ? 1 : 0;
-		$carReg      = ((int)$ee['car_cnt'] > 0) ? 1 : 0;
+		$carReg      = ($ee['car_status'] === 'DONE') ? 1 : 0;
 		/* 호텔대상 = 호텔배정 있음 또는 이미 호텔정산 등록 — 비대상은 호텔 배지·집계에서 제외 */
 		$hotelTarget = ((int)$ee['hotel_assign_cnt'] > 0 || $ee['hotel_status'] !== null) ? 1 : 0;
 		$endTotal    = 2 + $hotelTarget;
@@ -490,7 +491,7 @@
 		$subQs = "number={$ee['seq']}&sub_eCode=".urlencode($ee['sub_eCode']);
 		/* [이름, 링크, 라벨, 배지색] — 호텔은 호텔대상 행사에만 */
 		$steps = array(
-			array('차량',   "car_cal2.php?division=6&pdx=1&sub=15&$subQs",   $ee['carReg'] ? '완료' : '미등록',   $ee['carReg'] ? 'badge-success' : 'badge-danger'),
+			array('차량',   "car_cal2.php?division=6&pdx=1&sub=15&$subQs",   $ee['carReg'] ? '정산확인' : ($ee['car_status'] !== null ? '정산대기' : '미등록'), $ee['carReg'] ? 'badge-success' : ($ee['car_status'] !== null ? 'badge-orange' : 'badge-danger')),
 			array('가이드', "guide_cal_m.php?division=6&pdx=2&sub=10&number={$ee['seq']}&scode=".urlencode($ee['gs'][3]), $ee['g'][0], $ee['g'][1]),
 		);
 		if ($ee['hotelTarget']) {

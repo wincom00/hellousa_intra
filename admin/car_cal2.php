@@ -1,14 +1,19 @@
 <?php
+    if (session_status() === PHP_SESSION_NONE) session_start();
     include "include/header.php";
     //include "include/inc_base.php";
+    if (empty($_SESSION['car_settle_csrf'])) $_SESSION['car_settle_csrf'] = bin2hex(random_bytes(32));
     
     if ($_COOKIE['MEMLOGIN_ADMIN_HELLO'] !="") {
     } else {
         echo "<meta http-equiv='refresh' content='0; url=./login.php'>";
         exit;
     }
+    if (empty($user_dbinfo['userid']) || !(hasMenuAccess(6, 1, 15) || hasMenuAccess(6, 1, 10))) {
+        exit('차량정산 권한이 없습니다.');
+    }
 
-    $seqno = $_GET['number'];
+    $seqno = (int)$_GET['number'];
 
     // 투어 기본 정보 (서브코드 포함 데이터 추출)
     $qry1 = "SELECT a.*, (SELECT kor_name FROM member_list where userid = a.guide_id AND division ='guide') AS kr_name,
@@ -24,6 +29,9 @@
 
     // [수정] 모든 정산 정보 조회 시 grand_eCode와 sub_eCode를 동시에 체크하도록 변경
     
+    // 정산 자료 버전 — 아래 조회보다 먼저 받아야, 그 사이 바뀐 내용이 있으면 저장 시 충돌로 잡힌다 (car_save.php 에서 비교)
+    $cc_ver = hotelSettleVersion($data_row['grand_eCode'], $data_row['sub_eCode'], 'car');
+
     // CAR SETTLE 정보
     $qry2 = "SELECT * FROM car_settle WHERE grand_eCode = '{$data_row['grand_eCode']}' AND sub_eCode = '{$data_row['sub_eCode']}' ";
     $rst2 = $dbConn->query($qry2);
@@ -36,6 +44,19 @@
     $qry4 = "SELECT * FROM car_settlesum WHERE grand_eCode = '{$data_row['grand_eCode']}' AND sub_eCode = '{$data_row['sub_eCode']}' ORDER BY seq_no DESC "; // 중복 저장분이 있으면 최신 1건 (손익 리포트와 동일)
     $rst4 = $dbConn->query($qry4);
     $hotel_sum_data = mysqli_fetch_assoc($rst4);
+    $cc_status = getCarStStatus($data_row['grand_eCode'], $data_row['sub_eCode'], $data_row['stDate']);
+    $cc_pending = $hotel_sum_data && in_array($hotel_sum_data['status'], array('AUTO', 'WAIT'), true);
+
+    // 버스등록 기간별 요금 — 이 행사 상품·출발일 기준 차량별 RATE. 정산 미등록 시 자동채움, 차량을 바꾸면 JS 로 채움
+    $cc_rates = array();
+    $cc_filled = false;
+    if (busRateReady()) {
+        $cc_rst = $dbConn->query("SELECT bus_id FROM bus_list");
+        while ($cc_b = mysqli_fetch_assoc($cc_rst)) {
+            $cc_r = getBusRate($cc_b['bus_id'], $data_row['p_code'], $data_row['stDate']);
+            if ($cc_r) $cc_rates[$cc_b['bus_id']] = (float)$cc_r['rate'];
+        }
+    }
 
 ?>
     <div id="contentwrapper" class="reservationDetailForm">
@@ -50,6 +71,8 @@
 
             <form name="frnName" id="frnName" method="post" action="">
                 <input type="hidden" name="mode" id="mode" value="save">
+                <input type="hidden" name="csrf_token" value="<?=htmlspecialchars($_SESSION['car_settle_csrf'], ENT_QUOTES)?>">
+                <input type="hidden" name="settle_ver" value="<?=$cc_ver?>">
                 <input type="hidden" name="grand_eCode" id="grand_eCode" value="<?=$data_row['grand_eCode']?>">
                 <input type="hidden" name="sub_eCode" id="sub_eCode" value="<?=$data_row['sub_eCode']?>">
                 <input type="hidden" name="m_rate_h" id="m_rate_h" value="<?=$data_row['base_rate']?>">
@@ -57,7 +80,12 @@
 
                 <div class="row no-nav">
                     <div class="col-sm-12 text-center">
+                        <span class="label label-<?=$cc_pending ? 'warning' : ($cc_status == '정산확인' ? 'success' : 'default')?>"><?=$cc_status?></span>
                         <button type="button" class="btn btn-xs btn-default js-save">저장</button>
+                        <?php if ($cc_pending) { ?>
+                        <button type="button" class="btn btn-xs btn-primary js-confirm">정산확인</button>
+                        <?php } ?>
+                        <p class="help-block">저장은 정산대기로 유지됩니다. 금액을 검토한 뒤 정산확인을 눌러 확정하세요. 확인 후 수정·삭제하면 다시 확인이 필요합니다.</p>
                     </div>
                 </div>
                 <br />
@@ -146,6 +174,8 @@
 
                           $jj = 0;
                           while($row00 = mysqli_fetch_assoc($rst00)){
+                              $cc_rate = isset($cc_rates[$row00['c_id']]) ? $cc_rates[$row00['c_id']] : '';
+                              if ($cc_rate !== '') $cc_filled = true;
                         ?>
                         <tr class="basic-class" param="tr-parent">
                             <td colspan="2" class="active text-center formHeader">
@@ -163,13 +193,13 @@
                                     <div class="col-sm-3">
                                         <div class="input-group input-group-sm">
                                             <span class="input-group-addon">RATE</span>
-                                            <input type="text" name="hotelRateRm[]" class="form-control rate" value=""/>
+                                            <input type="text" name="hotelRateRm[]" class="form-control rate" value="<?=$cc_rate?>" data-auto="1"<?php if ($cc_rate === '' && busRateReady()) { ?> placeholder="요금미등록"<?php } ?>/>
                                         </div>
                                     </div>
                                     <div class="col-sm-3">
                                         <div class="input-group input-group-sm">
                                             <span class="input-group-addon">차량비</span>
-                                            <input type="text" name="hotelCost[]" class="form-control hotelCost" value=""/>
+                                            <input type="text" name="hotelCost[]" class="form-control hotelCost" value="<?=$cc_rate?>"/>
                                         </div>
                                     </div>
                                     <div class="col-sm-1 hide button-minus">
@@ -321,7 +351,7 @@
                         </tr>
                         <tr>
                             <td colspan="16">
-                                <textarea class="form-control" rows="7" name="memo" placeholder="메모"><?=$hotel_sum_data['memo']?></textarea>
+                                <textarea class="form-control" rows="7" name="memo" placeholder="메모"><?=htmlspecialchars((string)$hotel_sum_data['memo'], ENT_QUOTES)?></textarea>
                             </td>
                         </tr>
                     </tbody>
@@ -335,10 +365,24 @@
     ?>
     <script>
         
-        var number = "<?=$_GET['number']?>";
+        var number = <?=$seqno?>;
+        var busRates = <?=json_encode((object)$cc_rates)?>;   // 버스등록 기간별 요금 (차량아이디 → RATE)
+
+        // 차량을 바꾸면 요금표 RATE·차량비로 채움 — 저장된 정산이나 직접 입력한 금액은 그대로 둔다
+        $(document).off('change.busRate').on('change.busRate', 'select[name="hotelSelect[]"]', function () {
+            var row = $(this).closest('tr'), rate = row.find('.rate'), cost = row.find('.hotelCost'), r = busRates[$(this).val()];
+            if (!rate.data('auto') && (rate.val() !== '' || cost.val() !== '')) return;
+            rate.val(r === undefined ? '' : r).data('auto', 1);
+            cost.val(r === undefined ? '' : r);
+            calcuAmount();
+        });
+        $(document).off('input.busRate').on('input.busRate', '.rate, .hotelCost', function () {
+            $(this).closest('tr').find('.rate').data('auto', 0);
+        });
 
         $(document).ready(function () {
             pt.initReservationList() ;
+            <?php if ($cc_filled) { ?>calcuAmount();   // 요금표로 채운 차량비를 실제지불총액에 반영<?php } ?>
 
             $('.js-addPlusRow').on( 'click', function () {
                 var clickedRow = $(this).parent().parent();
@@ -354,6 +398,7 @@
                 
                 newrow.find('.hotel_seq').val('');
                 newrow.find('.etc_seq').val('');
+                newrow.find('.rate').attr('data-auto', '1');   // 추가한 행은 차량을 고르면 요금표 금액으로 바뀜
                 newrow.find(".hotellist").chosen({width: '100%' });
                 newrow.find($('.chosen-container-single:last')).css('display','none');
                 newrow.find($('.hotel_div .chosen-container-single:last')).css('display','none');
@@ -380,28 +425,29 @@
 
         $(".hotellist").chosen({width: '100%' });
 
-        $(document).on("click",".js-save",function(e) { 
-            var form = $("#frnName").closest("form");
-            var formData = new FormData(form[0]);
-
+        // 저장은 대기, 정산확인은 현재 입력 내용을 저장하고 확정
+        $(document).off('click.carSave').on('click.carSave', '.js-save, .js-confirm', function(e) {
+            e.preventDefault();
+            var confirming = $(this).hasClass('js-confirm');
+            if (confirming && !confirm('현재 차량정산 금액을 확인하고 확정하시겠습니까?')) return;
+            $('#mode').val(confirming ? 'confirm' : 'save');
+            calcuAmount();
+            $('.js-save, .js-confirm').prop('disabled', true);
             $.ajax({
                 type: 'POST',
-                url: 'cal_save.php',
-                data: formData,
-                cache:false,
+                url: 'car_save.php',
+                data: new FormData($('#frnName')[0]),
+                cache: false,
                 processData: false,
                 contentType: false,
                 success: function (response) {
-                    var msg = response.split("/");
-                    if(msg[0] =='0') {
-                        alert(msg[1]);
-                        return false;
-                    }else{
-                        location.href = "car_cal2.php?division=6&pdx=1&sub=15&number="+number;
-                    }
-                }
+                    var msg = $.trim(response).split("/");
+                    if (msg[0] !== '1') { alert(msg[1] || '저장에 실패했습니다. 다시 시도하세요.'); return false; }
+                    location.href = "car_cal2.php?division=6&pdx=1&sub=15&number="+number;
+                },
+                error: function () { alert('저장에 실패했습니다. 다시 시도하세요.'); },
+                complete: function () { $('.js-save, .js-confirm').prop('disabled', false); }
             });
-            document.getElementById("frnName").submit();  
         });
         
         $(document).on('focusout',".rate, .rm, .hotelCost, .etcAmount", function () {
@@ -427,11 +473,14 @@
 
                 $.ajax({
                     type: 'POST',
-                    url: 'cal_save.php',
-                    data:{seqno:seqno,grandcode:grandcode,subcode:subcode,mode:'delete_hotel'},
+                    url: 'car_save.php',
+                    data:{seqno:seqno,grandcode:grandcode,subcode:subcode,mode:'delete_hotel', hotel_sumseq:$('[name=hotel_sumseq]').val(), settle_ver:$('[name=settle_ver]').val(), csrf_token:$('[name=csrf_token]').val()},
                     success: function (response) {
+                        var msg = $.trim(response).split('/');
+                        if (msg[0] !== '1') { alert(msg[1] || '삭제에 실패했습니다.'); return; }
                         location.href = "car_cal2.php?division=6&pdx=1&sub=15&number="+number;
-                    }
+                    },
+                    error: function () { alert('삭제에 실패했습니다. 다시 시도하세요.'); }
                 }); 
             }
         });
@@ -444,11 +493,14 @@
 
                 $.ajax({
                     type: 'POST',
-                    url: 'cal_save.php',
-                    data:{seqno:seqno,grandcode:grandcode,subcode:subcode,mode:'delete_etc'},
+                    url: 'car_save.php',
+                    data:{seqno:seqno,grandcode:grandcode,subcode:subcode,mode:'delete_etc', hotel_sumseq:$('[name=hotel_sumseq]').val(), settle_ver:$('[name=settle_ver]').val(), csrf_token:$('[name=csrf_token]').val()},
                     success: function (response) {
+                        var msg = $.trim(response).split('/');
+                        if (msg[0] !== '1') { alert(msg[1] || '삭제에 실패했습니다.'); return; }
                         location.href = "car_cal2.php?division=6&pdx=1&sub=15&number="+number;
-                    }
+                    },
+                    error: function () { alert('삭제에 실패했습니다. 다시 시도하세요.'); }
                 }); 
             }
         });

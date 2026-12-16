@@ -1,0 +1,20 @@
+버스 기간별 요금(bus_rate) + 차량정산 호텔방식(일괄 자동정산·정산대기/정산확인) + 정산목록 속도 개선 - 되돌리기 안내
+작업일 2026-12-09
+
+1) 버스요금 자동채움·일괄 자동정산만 끄기 (파일 그대로): include/dong_func.php 의
+   define('BUS_RATE_AUTO', true);  ->  false
+   버스등록 요금칸·차량정산 자동채움·차량 일괄 자동정산 패널이 사라짐
+   (차량정산 저장=정산대기 / 정산확인=확정 흐름과 목록 속도 개선은 그대로 유지)
+
+2) 파일 원복 (이 폴더의 원본은 작업 시작 전 상태):
+cp admin/_bak_20261209/base_bus_m.php admin/base_bus_m.php
+cp admin/_bak_20261209/car_cal2.php admin/car_cal2.php
+cp admin/_bak_20261209/car_settle.php admin/car_settle.php
+cp admin/_bak_20261209/hotel_settle.php admin/hotel_settle.php
+cp admin/_bak_20261209/index.php admin/index.php
+cp admin/_bak_20261209/include/dong_func.php admin/include/dong_func.php
+rm admin/car_save.php admin/car_autosettle.php admin/setup_bus_rate.php admin/tests/bus_rate_check.php
+cp admin/_bak_20261209/cal_save.php admin/cal_save.php   (예전 car_cal2 가 쓰던 저장 파일 — 지금은 사용 중지 stub. 인증 없는 원본이니 원복할 때만 되살릴 것)
+
+3) 테이블까지 지우려면 rollback.sql (등록한 요금도 같이 지워짐 - 먼저 mysqldump bus_rate 로 백업)
+   car_settlesum 에 생긴 AUTO/WAIT 상태 행은 원복 후 예전 화면에서 '정산등록'으로 보임 (손익 리포트는 DONE 만 실제원가로 씀)

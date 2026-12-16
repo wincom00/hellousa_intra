@@ -211,33 +211,37 @@
       }
 
       // 자동계산 가능 여부: NONE(없음) / AUTO(재계산 가능) / DONE(수동저장 WAIT·확인 DONE — 자동으로 건드리지 않음)
-      function hotelSettleState($grand_eCode, $sub_eCode, $lock = false){
+      // 아래 hotelSettle* 함수의 $pfx = 'car' 면 차량정산(car_settle, car_settleetc, car_settlesum)에 같은 규칙 적용
+      function hotelSettleState($grand_eCode, $sub_eCode, $lock = false, $pfx = 'hotel'){
           global $dbConn;
+          $t = $pfx == 'car' ? 'car' : 'hotel';
           $g = $dbConn->real_escape_string($grand_eCode);
           $s = $dbConn->real_escape_string($sub_eCode);
-          $sum = $dbConn->query("SELECT status FROM hotel_settlesum WHERE grand_eCode='$g' AND sub_eCode='$s' ORDER BY seq_no DESC LIMIT 1".($lock ? ' FOR UPDATE' : ''))->fetch_assoc();
+          $sum = $dbConn->query("SELECT status FROM {$t}_settlesum WHERE grand_eCode='$g' AND sub_eCode='$s' ORDER BY seq_no DESC LIMIT 1".($lock ? ' FOR UPDATE' : ''))->fetch_assoc();
           if ($sum) return $sum['status'] == 'AUTO' ? 'AUTO' : 'DONE';
-          $cnt = $dbConn->query("SELECT (SELECT COUNT(*) FROM hotel_settle WHERE grand_eCode='$g' AND sub_eCode='$s')
-                                      + (SELECT COUNT(*) FROM hotel_settleetc WHERE grand_eCode='$g' AND sub_eCode='$s') AS c")->fetch_assoc();
+          $cnt = $dbConn->query("SELECT (SELECT COUNT(*) FROM {$t}_settle WHERE grand_eCode='$g' AND sub_eCode='$s')
+                                      + (SELECT COUNT(*) FROM {$t}_settleetc WHERE grand_eCode='$g' AND sub_eCode='$s') AS c")->fetch_assoc();
           return $cnt['c'] > 0 ? 'DONE' : 'NONE';   // 합계행 없이 정산행만 있으면 예전 수동 입력분으로 본다
       }
 
-      function deleteHotelSettle($grand_eCode, $sub_eCode){
+      function deleteHotelSettle($grand_eCode, $sub_eCode, $pfx = 'hotel'){
           global $dbConn;
+          $t = $pfx == 'car' ? 'car' : 'hotel';
           $g = $dbConn->real_escape_string($grand_eCode);
           $s = $dbConn->real_escape_string($sub_eCode);
-          return $dbConn->query("DELETE FROM hotel_settle WHERE grand_eCode='$g' AND sub_eCode='$s'")
-              && $dbConn->query("DELETE FROM hotel_settleetc WHERE grand_eCode='$g' AND sub_eCode='$s'")
-              && $dbConn->query("DELETE FROM hotel_settlesum WHERE grand_eCode='$g' AND sub_eCode='$s'");
+          return $dbConn->query("DELETE FROM {$t}_settle WHERE grand_eCode='$g' AND sub_eCode='$s'")
+              && $dbConn->query("DELETE FROM {$t}_settleetc WHERE grand_eCode='$g' AND sub_eCode='$s'")
+              && $dbConn->query("DELETE FROM {$t}_settlesum WHERE grand_eCode='$g' AND sub_eCode='$s'");
       }
 
       // 정산 자료 버전 — 객실·기타비용·합계 행 전체의 지문. hotel_cal2 가 화면에 넣고, hotel_save 가 잠근 뒤 다시 계산해 비교
-      function hotelSettleVersion($grand_eCode, $sub_eCode){
+      function hotelSettleVersion($grand_eCode, $sub_eCode, $pfx = 'hotel'){
           global $dbConn;
+          $p = $pfx == 'car' ? 'car' : 'hotel';
           $g = $dbConn->real_escape_string($grand_eCode);
           $s = $dbConn->real_escape_string($sub_eCode);
           $v = '';
-          foreach (array('hotel_settle', 'hotel_settleetc', 'hotel_settlesum') as $t) {
+          foreach (array($p.'_settle', $p.'_settleetc', $p.'_settlesum') as $t) {
               $rst = $dbConn->query("SELECT * FROM $t WHERE grand_eCode='$g' AND sub_eCode='$s' ORDER BY seq_no");
               while ($r = $rst->fetch_assoc()) $v .= $t.serialize($r);
           }
@@ -247,7 +251,7 @@
       /* 자동정산 쓰기 공통 — hotel_save.php 와 같은 행사 잠금(tour_guide 행 FOR UPDATE)을 잡고 상태를 다시 확인한 뒤
          $work() 의 삭제·재입력을 한 트랜잭션으로 처리. 그 사이 담당자 저장분(WAIT·DONE)이 됐거나 하나라도 실패하면 전체 원복 후 false.
          호출측이 이미 트랜잭션(autocommit=0) 안이면 SAVEPOINT 까지만 원복하고 커밋은 호출측에 맡김 (tests/hotel_rate_check.php) */
-      function hotelSettleAutoWrite($grand_eCode, $sub_eCode, $work){
+      function hotelSettleAutoWrite($grand_eCode, $sub_eCode, $work, $pfx = 'hotel'){
           global $dbConn;
           $g = $dbConn->real_escape_string($grand_eCode);
           $s = $dbConn->real_escape_string($sub_eCode);
@@ -258,7 +262,7 @@
               $began = $nested ? $dbConn->query("SAVEPOINT hotel_auto") : $dbConn->begin_transaction();
               if (!$began) return false;
               $lock = $dbConn->query("SELECT seq_no FROM tour_guide WHERE grand_eCode='$g' AND sub_eCode='$s' LIMIT 1 FOR UPDATE");
-              $ret = ($lock && hotelSettleState($grand_eCode, $sub_eCode, true) != 'DONE') ? $work() : false;
+              $ret = ($lock && hotelSettleState($grand_eCode, $sub_eCode, true, $pfx) != 'DONE') ? $work() : false;
               if ($ret !== false && ($nested || $dbConn->commit())) return $ret;
           } catch (Throwable $e) {
           }
@@ -338,19 +342,216 @@
               : '호텔정산: 자동정산 저장에 실패했습니다. 기존 정산은 그대로입니다.';
           return '호텔정산: 자동정산 반영 (합계 '.number_format($total, 2).')';
       }
+
+      /* ── 버스 기간별 요금(bus_rate, 입력: base_bus_m.php) — 차량정산(car_cal2) RATE·차량비 자동채움 ──
+         false 로 바꾸면 요금 등록·자동채움이 꺼지고 예전처럼 수동 입력 */
+      if (!defined('BUS_RATE_AUTO')) define('BUS_RATE_AUTO', true);
+
+      // 스위치 on + bus_rate 테이블 존재 (setup_bus_rate.php 실행 전이면 false)
+      function busRateReady(){
+          global $dbConn;
+          static $ready = null;
+          if ($ready === null) {
+              $rst = $dbConn->query("SHOW TABLES LIKE 'bus_rate'");
+              $ready = BUS_RATE_AUTO && $rst && $rst->num_rows > 0;
+          }
+          return $ready;
+      }
+
+      // 행사 1회 차량 1대 요금 — 상품 지정 > 전체상품(p_code ''), 같으면 기간 짧은 행, 같으면 최근 등록. 없으면 null
+      // ponytail: 요청당 bus_rate 전체를 1번 읽음 — 행이 수만 건이 되면 차량별 조회로 바꿀 것
+      function getBusRate($bus_id, $p_code, $date, $reload = false){
+          global $dbConn;
+          static $rates = null;
+          if (!busRateReady() || $bus_id == '' || $date == '') return null;
+          if ($rates === null) {
+              $rates = array();
+              $rst = $dbConn->query("SELECT seq_no, bus_id, p_code, season_name, start_date, end_date, rate FROM bus_rate");
+              while ($r = $rst->fetch_assoc()) $rates[$r['bus_id']][] = $r;
+          } else if ($reload) {   // 저장 직전(행사 잠금 안) 계산 — 이 차량 요금만 새로 읽어 요청 중 바뀐 요금도 반영
+              $b = $dbConn->real_escape_string($bus_id);
+              $rates[$bus_id] = array();
+              $rst = $dbConn->query("SELECT seq_no, bus_id, p_code, season_name, start_date, end_date, rate FROM bus_rate WHERE bus_id = '$b'");
+              while ($r = $rst->fetch_assoc()) $rates[$bus_id][] = $r;
+          }
+          if (!isset($rates[$bus_id])) return null;
+          $best = null; $bestKey = null;
+          foreach ($rates[$bus_id] as $r) {
+              if ($date < $r['start_date'] || $date > $r['end_date']) continue;
+              if ($r['p_code'] != '' && $r['p_code'] != $p_code) continue;
+              $key = array($r['p_code'] == '' ? 1 : 0, strtotime($r['end_date']) - strtotime($r['start_date']), -(int)$r['seq_no']);
+              if ($best === null || $key < $bestKey) { $best = $r; $bestKey = $key; }
+          }
+          return $best;
+      }
+
+      /* 차량배정(tour_guide 차량행 c_id) → 차량정산 계산. 저장은 하지 않는다 (car_autosettle 미리보기·저장 공용)
+         차량비 = 버스등록 기간별 요금(행사 1회 차량 1대). missing = 요금 없는 차량아이디 ('' = 차량 미배정)
+         $etcSpecs: 일괄등록에서 지정한 기타비용 array(array('c_code'=>''(전체)|차량, 'etc_code'=>E03코드, 'rate'=>단가, 'cnt'=>''(차량당 1)|수량)) */
+      function buildCarAutoSettle($grand_eCode, $sub_eCode, $etcSpecs = array(), $reload = false){
+          global $dbConn;
+          $g = $dbConn->real_escape_string($grand_eCode);
+          $s = $dbConn->real_escape_string($sub_eCode);
+          $res = array('cars' => array(), 'etc' => array(), 'missing' => array(), 'car_amt' => 0, 'etc_amt' => 0, 'total' => 0);
+
+          $rst = $dbConn->query("SELECT c_id, bus_num, p_code, stDate FROM tour_guide
+              WHERE grand_eCode = '$g' AND sub_eCode = '$s' ORDER BY bus_num, seq_no");
+          while ($a = $rst->fetch_assoc()) {
+              $c = (string)$a['c_id'];
+              $r = $c == '' ? null : getBusRate($c, $a['p_code'], $a['stDate'], $reload);
+              if ($r) {
+                  $rate = (float)$r['rate'];
+                  $res['car_amt'] += $rate;
+              } else {
+                  $rate = '';
+                  $res['missing'][] = $c;
+              }
+              $res['cars'][] = array('c_code' => $c, 'bus_num' => $a['bus_num'], 'season' => $r ? $r['season_name'] : '', 'rate' => $rate, 'amt' => $rate);
+              if ($c == '') continue;
+              foreach ($etcSpecs as $sp) {
+                  if ($sp['etc_code'] == '' || ($sp['c_code'] != '' && $sp['c_code'] != $c)) continue;
+                  $ec = $sp['cnt'] !== '' ? (float)$sp['cnt'] : 1;
+                  $amt = round((float)$sp['rate'] * $ec, 2);
+                  $res['etc'][] = array('c_code' => $c, 'etc_code' => $sp['etc_code'], 'rate' => (float)$sp['rate'], 'cnt' => $ec, 'amt' => $amt);
+                  $res['etc_amt'] += $amt;
+              }
+          }
+          $res['car_amt'] = round($res['car_amt'], 2);
+          $res['etc_amt'] = round($res['etc_amt'], 2);
+          $res['total'] = round($res['car_amt'] + $res['etc_amt'], 2);
+          return $res;
+      }
+
+      /* 자동정산(status AUTO)으로 저장 — 차량·기타비용 모두 교체 (호텔 일괄 자동정산과 같은 규칙)
+         행사 잠금을 잡은 뒤 buildCarAutoSettle 로 다시 계산해 저장하므로 미리보기 뒤 배정·요금이 바뀌어도 잠금 시점 값이 저장된다.
+         성공하면 저장한 계산 결과(배열), 담당자 저장분(WAIT·DONE)·요금 미등록·차량배정 없음·실패면 false (기존 정산 그대로) */
+      function saveCarAutoSettle($grand_eCode, $sub_eCode, $etcSpecs, $memo){
+          return hotelSettleAutoWrite($grand_eCode, $sub_eCode, function () use ($grand_eCode, $sub_eCode, $etcSpecs, $memo) {
+              global $dbConn;
+              $b = buildCarAutoSettle($grand_eCode, $sub_eCode, $etcSpecs, true);
+              if (count($b['cars']) == 0 || count($b['missing']) > 0) return false;
+              $g = $dbConn->real_escape_string($grand_eCode);
+              $s = $dbConn->real_escape_string($sub_eCode);
+              $br = $dbConn->query("SELECT pm.base_rate FROM tour_guide tg JOIN product_master pm ON pm.p_code = tg.p_code
+                                    WHERE tg.grand_eCode='$g' AND tg.sub_eCode='$s' LIMIT 1")->fetch_assoc();
+              $baseRate = $dbConn->real_escape_string($br ? $br['base_rate'] : '');
+              $m = $dbConn->real_escape_string($memo);
+
+              $ok = deleteHotelSettle($grand_eCode, $sub_eCode, 'car');
+              foreach ($b['cars'] as $c) {
+                  $cc = $dbConn->real_escape_string($c['c_code']);
+                  $ok = $ok && $dbConn->query("INSERT INTO car_settle (grand_eCode, sub_eCode, c_code, rate_rm, bus_cnt, bus_amt, wdate)
+                      VALUES ('$g', '$s', '$cc', '{$c['rate']}', '', '{$c['amt']}', now())");
+              }
+              foreach ($b['etc'] as $e) {
+                  $cc = $dbConn->real_escape_string($e['c_code']);
+                  $ec = $dbConn->real_escape_string($e['etc_code']);
+                  $ok = $ok && $dbConn->query("INSERT INTO car_settleetc (grand_eCode, sub_eCode, c_code, etc_code, rate, cnt, etc_amt, wdate)
+                      VALUES ('$g', '$s', '$cc', '$ec', '{$e['rate']}', '{$e['cnt']}', '{$e['amt']}', now())");
+              }
+              $ok = $ok && $dbConn->query("INSERT INTO car_settlesum (grand_eCode, sub_eCode, base_rate, real_amt, memo, status, wdate)
+                  VALUES ('$g', '$s', '$baseRate', '{$b['total']}', '$m', 'AUTO', now())");
+              return $ok ? $b : false;   // false → hotelSettleAutoWrite 가 삭제까지 전부 원복
+          }, 'car');
+      }
     //호텔별정산 상태가져오기
       function getCarStStatus($grand_eCode,$sub_eCode,$stDate){
 
           global $dbConn;
-		  $qry1 = "SELECT COUNT(*) cnt FROM car_settlesum WHERE grand_eCode = '$grand_eCode' 
-              AND sub_eCode = '$sub_eCode' ";
+		  // 호텔(getHotelStStatus)과 같은 단계: 자동정산 AUTO·담당자 저장 WAIT = 정산대기, DONE = 정산확인
+		  $qry1 = "SELECT status FROM car_settlesum WHERE grand_eCode = '$grand_eCode'
+              AND sub_eCode = '$sub_eCode' ORDER BY seq_no DESC LIMIT 1";
               $rst1 = $dbConn->query($qry1);
               $data_row = mysqli_fetch_assoc($rst1);
 
-              if($data_row['cnt'] >0) $status = '정산등록';
-              else $status = '미등록'; 
+              if(!$data_row) $status = '미등록';
+              else if($data_row['status'] == 'AUTO' || $data_row['status'] == 'WAIT') $status = '정산대기';
+              else if($data_row['status'] == 'DONE') $status = '정산확인';
+              else $status = '정산등록'; 
           return $status; 
 
+      }
+
+      /* 정산 목록(hotel_settle.php / car_settle.php) 일괄 조회 — 행마다 부르던 getReserveInfoCnt · getPeriodbyhotel ·
+         getHotelStStatus · getCarStStatus · hotelSettleState · 가이드명 (행당 7~8 쿼리)을 종류별 1번 쿼리로 바꾼 것. 결과는 같다.
+         $rows: 목록 행 배열 (grand_eCode, sub_eCode, p_code, stDate 필수)
+         각 행에 p_cnt, period, guide_names(배열), hotel_status·car_status(화면 문구), hotel_state·car_state(NONE·AUTO·DONE) 추가 */
+      function fillSettleListRows($rows){
+          global $dbConn;
+          if (!$rows) return $rows;
+          $e = function ($v) use ($dbConn) { return $dbConn->real_escape_string((string)$v); };
+          $pk = array(); $ek = array(); $codes = array();
+          foreach ($rows as $r) {
+              $pk["('".$e($r['p_code'])."','".$e($r['stDate'])."')"] = 1;
+              $ek["('".$e($r['grand_eCode'])."','".$e($r['sub_eCode'])."')"] = 1;
+              $codes["'".$e($r['p_code'])."'"] = 1;
+          }
+          $pin = implode(',', array_keys($pk));
+          $ein = implode(',', array_keys($ek));
+
+          // 인원(취소 제외) · 기간용 유효예약 여부(취소·대기 제외) — getReserveInfoCnt / getPeriodbyhotel 과 같은 조건
+          $rv = array();
+          $rst = $dbConn->query("SELECT p_code, stDate, SUM(CASE WHEN rev_status != 'CANCEL' THEN p_cnt END) AS cnt,
+                  MAX(rev_status != 'CANCEL' AND rev_status != 'WAIT') AS act
+              FROM reserve_info WHERE (p_code, stDate) IN ($pin) GROUP BY p_code, stDate");
+          while ($rst && $x = $rst->fetch_assoc()) $rv[$x['p_code'].'|'.$x['stDate']] = $x;
+          $pday = array();
+          $rst = $dbConn->query("SELECT p_code, p_day FROM product_master WHERE p_code IN (".implode(',', array_keys($codes)).")");
+          while ($rst && $x = $rst->fetch_assoc()) if (!isset($pday[$x['p_code']])) $pday[$x['p_code']] = $x['p_day'];
+
+          // 가이드명 — 같은 행사·서브코드·출발일의 배정행 전부 (getGuideListBySubEvent 와 같음)
+          $gn = array();
+          $rst = $dbConn->query("SELECT grand_eCode, sub_eCode, stDate,
+                  (SELECT kor_name FROM member_list m WHERE m.userid = tg.guide_id AND m.division = 'guide' LIMIT 1) AS k_name
+              FROM tour_guide tg WHERE (grand_eCode, sub_eCode) IN ($ein) ORDER BY seq_no");
+          while ($rst && $x = $rst->fetch_assoc()) $gn[$x['grand_eCode'].'|'.$x['sub_eCode'].'|'.$x['stDate']][] = (string)$x['k_name'];
+
+          // 호텔·차량 정산 — 최신 합계행 상태 + 합계 없이 남은 정산행 수 (hotelSettleState 와 같은 판정)
+          $st = array();
+          foreach (array('hotel', 'car') as $t) {
+              $rst = $dbConn->query("SELECT s.grand_eCode, s.sub_eCode, s.status FROM {$t}_settlesum s
+                  JOIN (SELECT MAX(seq_no) AS mx FROM {$t}_settlesum WHERE (grand_eCode, sub_eCode) IN ($ein) GROUP BY grand_eCode, sub_eCode) m ON m.mx = s.seq_no");
+              while ($rst && $x = $rst->fetch_assoc()) $st[$t]['sum'][$x['grand_eCode'].'|'.$x['sub_eCode']] = (string)$x['status'];
+              foreach (array($t.'_settle', $t.'_settleetc') as $tb) {
+                  $rst = $dbConn->query("SELECT grand_eCode, sub_eCode, COUNT(*) AS c FROM $tb WHERE (grand_eCode, sub_eCode) IN ($ein) GROUP BY grand_eCode, sub_eCode");
+                  while ($rst && $x = $rst->fetch_assoc()) $st[$t]['cnt'][$x['grand_eCode'].'|'.$x['sub_eCode']] = 1;
+              }
+          }
+
+          $cv = array();
+          $pend = array();
+          if (isset($st['car']['sum'])) {
+              foreach ($st['car']['sum'] as $ek2 => $s) {
+                  if ($s != 'AUTO' && $s != 'WAIT') continue;
+                  $pp = explode('|', $ek2, 2);
+                  $pend[] = "('".$dbConn->real_escape_string($pp[0])."','".$dbConn->real_escape_string($pp[1])."')";
+                  $cv[$ek2] = '';
+              }
+          }
+          if ($pend) {
+              $pin = implode(',', $pend);
+              foreach (array('car_settle', 'car_settleetc', 'car_settlesum') as $tb) {
+                  $rst = $dbConn->query("SELECT * FROM $tb WHERE (grand_eCode, sub_eCode) IN ($pin) ORDER BY seq_no");
+                  while ($rst && $x = $rst->fetch_assoc()) $cv[$x['grand_eCode'].'|'.$x['sub_eCode']] .= $tb.serialize($x);
+              }
+          }
+
+          foreach ($rows as $i => $r) {
+              $k = $r['p_code'].'|'.$r['stDate'];
+              $rows[$i]['p_cnt'] = isset($rv[$k]) ? $rv[$k]['cnt'] : null;
+              $d = (isset($rv[$k]) && $rv[$k]['act'] && isset($pday[$r['p_code']])) ? (int)$pday[$r['p_code']] - 1 : -1;
+              $rows[$i]['period'] = $r['stDate']."~".date("Y-m-d", strtotime($r['stDate']." +".$d." day"));
+              $gk = $r['grand_eCode'].'|'.$r['sub_eCode'].'|'.$r['stDate'];
+              $rows[$i]['guide_names'] = isset($gn[$gk]) ? $gn[$gk] : array();
+              $ek2 = $r['grand_eCode'].'|'.$r['sub_eCode'];
+              foreach (array('hotel', 'car') as $t) {
+                  $s = isset($st[$t]['sum'][$ek2]) ? $st[$t]['sum'][$ek2] : null;
+                  $rows[$i][$t.'_status'] = $s === null ? '미등록' : ($s == 'AUTO' || $s == 'WAIT' ? '정산대기' : ($s == 'DONE' ? '정산확인' : '정산등록'));
+                  $rows[$i][$t.'_state'] = $s !== null ? ($s == 'AUTO' ? 'AUTO' : 'DONE') : (isset($st[$t]['cnt'][$ek2]) ? 'DONE' : 'NONE');
+              }
+              $rows[$i]['car_ver'] = isset($cv[$ek2]) ? md5($cv[$ek2]) : '';   // 일괄 정산확인용 (차량 대기 행사만)
+          }
+          return $rows;
       }
 	function get_html($id) {
 			$qry3 = "select * from html_page where id = '$id'";

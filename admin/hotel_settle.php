@@ -13,6 +13,12 @@
         exit;
     }
 
+    // 첫 화면(검색 전)은 행사일 기준 지난 1개월 ~ 앞으로 1개월만 — 전체를 한 번에 그리면 수천 행이라 느림. 날짜를 비우고 검색하면 전체
+    if ($mode != 'search' && $startDate1 == '' && $endDate1 == '') {
+        $startDate1 = date('Y-m-d', strtotime('-1 month'));
+        $endDate1 = date('Y-m-d', strtotime('+1 month'));
+    }
+
     // [함수] 특정 행사의 가이드 명단 (단일 서브행사용으로 최적화 가능하지만 기존 구조 유지)
     function getGuideListBySubEvent($grand_eCode, $stDate, $sub_eCode) {
         global $dbConn;
@@ -36,9 +42,10 @@
     function printSingle(){
         global $dbConn,$division,$crev,$pdx,$sub,$startDate1,$endDate1,$guideid;
 
-        if ($startDate1) $from_w = " AND a.stDate >= '$startDate1' ";
-        if ($endDate1) $to_w = " AND a.stDate <= '$endDate1' ";
-        if($guideid) $guide_w = " AND a.guide_id = '$guideid' ";
+        // 검색값은 요청값이라 그대로 넣지 않는다 — 날짜는 형식이 맞을 때만, 가이드는 escape
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate1)) $from_w = " AND a.stDate >= '$startDate1' ";
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $endDate1)) $to_w = " AND a.stDate <= '$endDate1' ";
+        if ($guideid != '') $guide_w = " AND a.guide_id = '".$dbConn->real_escape_string($guideid)."' ";
 
         // [수정] 메인 코드 + 서브 코드 기준으로 그룹화하여 각각의 서브행사가 리스트에 나오도록 함
         $query = "SELECT a.seq_no as seq, a.* FROM (
@@ -51,19 +58,23 @@
         ORDER BY a.stDate DESC, a.sub_eCode ASC";
 
         $rst1 = $dbConn->query($query);
-        while($row1 = mysqli_Fetch_assoc($rst1)){
+        $rows = array();
+        while ($rst1 && $row1 = mysqli_fetch_assoc($rst1)) $rows[] = $row1;
+        // 인원·기간·상태·가이드를 행마다 조회하지 않고 종류별로 한 번에 (dong_func.php fillSettleListRows)
+        foreach (fillSettleListRows($rows) as $row1) {
 
-            $p_cnt = getReserveInfoCnt($row1['p_code'],$row1['stDate']);
-            $period = getPeriodbyhotel($row1['p_code'],$row1['stDate']);
-            
-            // [수정] 상태 체크 함수에 서브코드(sub_eCode) 파라미터 전달
-            $status1 = getHotelStStatus($row1['grand_eCode'], $row1['sub_eCode'], $row1['stDate']);
-            $status2 = getCarStStatus($row1['grand_eCode'], $row1['sub_eCode'], $row1['stDate']);
-            
-            $guide_name = getGuideListBySubEvent($row1['grand_eCode'], $row1['stDate'], $row1['sub_eCode']);
+            $p_cnt = array('cnt' => $row1['p_cnt']);
+            $period = $row1['period'];
+            $status1 = $row1['hotel_status'];
+            $status2 = $row1['car_status'];
+
+            $guide_name = "";
+            foreach ($row1['guide_names'] as $gnm) $guide_name .= "<b>".($gnm != '' ? htmlspecialchars($gnm, ENT_QUOTES) : "<span style='color:#ccc;'>미지정</span>")."</b>";
+            $h = array();
+            foreach (array('grand_eCode', 'sub_eCode', 'p_name') as $hk) $h[$hk] = htmlspecialchars($row1[$hk], ENT_QUOTES);
 
             // 일괄 체크 대상: NONE·AUTO = 자동정산(재계산), AUTO·WAIT = 일괄 정산확인. 확정(DONE)·예전 수동입력분 제외
-            $auto_state = hotelSettleState($row1['grand_eCode'], $row1['sub_eCode']);
+            $auto_state = $row1['hotel_state'];
             $chk_st = ($auto_state == 'DONE') ? ($status1 == '정산대기' ? 'WAIT' : '') : $auto_state;
             $auto_chk = ($chk_st != '' && hotelRateReady())
                 ? "<input type='checkbox' class='js-auto' data-st='$chk_st' value='".htmlspecialchars($row1['grand_eCode'].'|'.$row1['sub_eCode'], ENT_QUOTES)."'>"
@@ -72,15 +83,15 @@
             $hotel_action = $status1 == '정산대기' ? '정산확인' : '호텔';
 
             // [수정] 링크 설정 시 sub_eCode 추가 전달
-            $link_hotel = "hotel_cal2.php?division=6&pdx=1&sub=10&number=".$row1['seq']."&sub_eCode=".$row1['sub_eCode'];
-            $link_car   = "car_cal2.php?division=6&pdx=1&sub=15&number=".$row1['seq']."&sub_eCode=".$row1['sub_eCode'];
+            $link_hotel = "hotel_cal2.php?division=6&pdx=1&sub=10&number=".(int)$row1['seq']."&sub_eCode=".urlencode($row1['sub_eCode']);
+            $link_car   = "car_cal2.php?division=6&pdx=1&sub=15&number=".(int)$row1['seq']."&sub_eCode=".urlencode($row1['sub_eCode']);
 
             echo "<tr>
                 <td align='center'>$auto_chk</td>
-                <td align='center'>$row1[grand_eCode]</td>
-                <td align='center' style='color:blue; font-weight:bold;'>$row1[sub_eCode]</td>
-                <td align='center'>$row1[stDate]</td>
-                <td>$row1[p_name]</td>
+                <td align='center'>{$h['grand_eCode']}</td>
+                <td align='center' style='color:blue; font-weight:bold;'>{$h['sub_eCode']}</td>
+                <td align='center'>{$row1['stDate']}</td>
+                <td>{$h['p_name']}</td>
                 <td align='center'>$period</td>
                 <td align='center'>$p_cnt[cnt]</td>
                 <td align='center'>$guide_name</td>
@@ -88,8 +99,8 @@
                 <td align='center'>$status2</td>
                 <td align='center' style='vertical-align:middle;'>
                     <div class='btn-group btn-group-xs'>
-                        <button type='button' class='btn btn-primary' onclick=\"location.href='$link_hotel'\" title='호텔 정산 검토 및 확인'>$hotel_action</button>
-                        <button type='button' class='btn btn-success' onclick=\"location.href='$link_car'\" title='차량 정산'>차량</button>
+                        <button type='button' class='btn btn-primary' onclick=\"window.open('$link_hotel')\" title='호텔 정산 검토 및 확인'>$hotel_action</button>
+                        <button type='button' class='btn btn-success' onclick=\"window.open('$link_car')\" title='차량 정산'>차량</button>
                     </div>
                 </td>
             </tr>";
@@ -117,10 +128,10 @@
                                 <td width="40%">
                                     <div class="row">
                                         <div class="col-sm-3">
-                                            <input type="date" class="form-control input-sm" name="startDate1" value="<?=$startDate1?>" />
+                                            <input type="date" class="form-control input-sm" name="startDate1" value="<?=htmlspecialchars($startDate1, ENT_QUOTES)?>" />
                                         </div>
                                         <div class="col-sm-3">
-                                            <input type="date" class="form-control input-sm" name="endDate1" value="<?=$endDate1?>" />
+                                            <input type="date" class="form-control input-sm" name="endDate1" value="<?=htmlspecialchars($endDate1, ENT_QUOTES)?>" />
                                         </div>
                                         <div class="col-sm-3">
                                             <select class="form-control input-sm" name="guideid">
